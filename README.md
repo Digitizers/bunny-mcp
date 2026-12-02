@@ -18,6 +18,8 @@ These are the skills behind [**Aura**](https://my-aura.app) — one AI web-agenc
 
 **→ Orchestrate all of it across your client fleet with [Aura](https://my-aura.app)** — governed agent ops with approvals and a full audit trail on top of these skills.
 
+**→ Prefer to have it done for you?** [Digitizer](https://www.digitizer.studio/aura-siteagent-ops-layer/), the team behind these tools, sets it up and runs it for your sites.
+
 ## What the fork changes
 
 ### 1. Responses are projected through an allow-list
