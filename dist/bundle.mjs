@@ -54348,7 +54348,7 @@ var PULL_ZONE = [
   "OriginShieldEnableConcurrencyLimit",
   "EnableQueryStringSort",
   "QueryStringVaryParameters",
-  ["CacheErrorResponses", ["StatusCode", "CacheAge", "Enabled"]],
+  "CacheErrorResponses",
   "EnableLogging",
   "LoggingIPAnonymizationEnabled",
   "LogAnonymizationType",
@@ -54521,6 +54521,7 @@ var VIDEO_LIBRARY = [
 var VIDEO_MOMENT = ["label", "timestamp"];
 var VIDEO_CHAPTER = ["title", "start", "end"];
 var TRANSCODE_NOTE = ["timeStamp", "level", "issueCode", ["message", scrubText], ["value", scrubText]];
+var STREAM_STATUS = ["success", ["message", scrubText], "statusCode"];
 var VIDEO = [
   "videoLibraryId",
   "guid",
@@ -54548,11 +54549,24 @@ var VIDEO = [
   "category",
   ["chapters", VIDEO_CHAPTER],
   ["moments", VIDEO_MOMENT],
-  ["transcodingMessages", TRANSCODE_NOTE]
+  ["transcodingMessages", TRANSCODE_NOTE],
+  "success",
+  ["message", scrubText],
+  "statusCode"
   // NOT: metaTags — a free-form operator key/value bag. The one place on a
   // video where a token would end up if anywhere did.
 ];
-var COLLECTION = ["videoLibraryId", "guid", "name", "videoCount", "totalSize", "previewVideoIds"];
+var COLLECTION = [
+  "videoLibraryId",
+  "guid",
+  "name",
+  "videoCount",
+  "totalSize",
+  "previewVideoIds",
+  "success",
+  ["message", scrubText],
+  "statusCode"
+];
 var EDGE_SCRIPT_RELEASE = [
   "Id",
   "Uuid",
@@ -54584,21 +54598,38 @@ var EDGE_SCRIPT = [
 ];
 var SHIELD_ZONE = [
   "id",
+  "shieldZoneId",
   "pullZoneId",
   "shieldZoneStatus",
   "wafEnabled",
-  ["wafEngineConfig", ["wafEngineVersion", "rulesetVersion"]],
+  "wafExecutionMode",
+  ["wafEngineConfig", ["name", "valueEncoded"]],
   "wafDisabledRules",
   "wafLogOnlyRules",
+  "wafCustomRuleOrder",
   "wafRequestHeaderLoggingEnabled",
+  "requestBodyLoggingEnabled",
+  "wafRealtimeThreatIntelligenceEnabled",
+  "wafProfileId",
+  "wafRequestBodyLimitAction",
+  "wafResponseBodyLimitAction",
   "wafRuleTriggerThreshold",
+  "rateLimitRulesLimit",
+  "customWafRulesLimit",
+  "ruleConditionsLimit",
+  "planType",
+  "premiumPlan",
   "ddosEnabled",
   "ddosExecutionMode",
   "ddosChallengeWindow",
+  "dDoSShieldSensitivity",
+  "dDoSExecutionMode",
+  "dDoSChallengeWindow",
   "learningMode",
   "learningModeUntil",
   "botDetectionEnabled",
-  "botDetectionMode"
+  "botDetectionMode",
+  "whitelabelResponsePages"
   // NOT: wafRequestIgnoredHeaders — operators put auth header names there.
 ];
 var SAFE_MATCH_LOCATIONS = /* @__PURE__ */ new Set([
@@ -54652,13 +54683,29 @@ function registerRateLimitHook(shape) {
 var BOT_DETECTION = [
   "shieldZoneId",
   "enabled",
+  "isEnabled",
   "mode",
+  "executionMode",
   "sensitivity",
   "threshold",
+  "action",
   "categories",
   "allowedBots",
+  "allowedCategories",
+  "blockedCategories",
   "challengeType",
   "actionOnDetect"
+];
+var WAF_RULE_GROUP_ITEM = ["ruleId", "description"];
+var WAF_RULE_GROUP = [
+  "id",
+  "name",
+  "code",
+  "fileName",
+  "mainGroup",
+  "ruleset",
+  "description",
+  ["rules", WAF_RULE_GROUP_ITEM]
 ];
 var WAF_RULE = [
   "id",
@@ -54668,6 +54715,8 @@ var WAF_RULE = [
   "enabled",
   "action",
   "ruleType",
+  "ruleset",
+  ["ruleGroups", WAF_RULE_GROUP],
   ["variables", RULE_VARIABLE],
   "operator",
   "transformations",
@@ -54682,15 +54731,16 @@ var WAF_PROFILE = [
   // was allow-listed and the other half exempt.
   //
   // Named from what bunny_get_waf_rules advertises — managed rulesets and their
-  // enablement — and from the sibling shape's vocabulary. It is not transcribed
-  // from a live response, and that is survivable in this direction only: a field
-  // Bunny returns that is missing here is dropped, and a shape that matches
-  // nothing raises rather than returns. Both fail toward withholding.
+  // enablement — and from the sibling shape's vocabulary and live /profiles.
   "id",
   "profileId",
   "name",
   "enabled",
   "shieldZoneId",
+  "isPremium",
+  "profileCategory",
+  ["imageUrl", scrubUrl],
+  "features",
   "rulesetId",
   "rulesetType",
   "executionMode",
@@ -54724,13 +54774,24 @@ var RATE_LIMIT_RULE = [
   "value"
 ];
 registerRateLimitHook(RATE_LIMIT_RULE);
+var SHIELD_PAGE = ["totalCount", "totalPages", "currentPage", "nextPage", "pageSize"];
+var SHIELD_ERROR = ["statusCode", "success", ["message", scrubText], "errorKey"];
+var SHIELD_SHAPES = /* @__PURE__ */ new Set([
+  SHIELD_ZONE,
+  BOT_DETECTION,
+  WAF_RULE,
+  WAF_PROFILE,
+  RATE_LIMIT_RULE
+]);
 var MAGIC_CONTAINER_APP = [
   "id",
   "name",
   "status",
   "createdAt",
   "updatedAt",
+  "dateCreated",
   ["regions", ["code", "name", "replicas"]],
+  ["regionSettings", ["allowedRegionIds", "requiredRegionIds", "maxAllowedRegions"]],
   ["endpoints", ["type", "host", "port"]],
   "imageName",
   "imageTag",
@@ -54738,6 +54799,7 @@ var MAGIC_CONTAINER_APP = [
   "cpu",
   "memory",
   ["autoscaling", ["minReplicas", "maxReplicas", "targetCpu", "targetMemory"]],
+  ["autoScaling", ["min", "max", "cpuThreshold"]],
   // Where a volume is mounted and how big it is — advertised by bunny_get_mc_app.
   // NOT its contents, and not an environment block if one ever appears here.
   ["volumes", ["id", "name", "mountPath", "sizeGb", "status", "region"]],
@@ -54758,12 +54820,16 @@ var EDGE_SCRIPT_VARIABLE = [
   // default value, not a placeholder — so dropping `Value` alone left the
   // credential reachable through its sibling under a name that sounds harmless.
 ];
+var ORIGIN_ENDPOINT = ["Host", "Port"];
+var ORIGIN_TIMINGS = ["OriginConnection", "DnsResolution", "FirstByte", "PostBodyBytesPerSecond"];
+var ORIGIN_TRIGGERED_EDGE_RULE = ["TypeString", "Description", "Type", "Guid"];
 var ORIGIN_ERROR = [
-  // Url and Path are both request targets and both structured, so both are
+  // Url, RequestUrl and Path are request targets and both structured, so all are
   // REDUCED. The prose fields beside them are withheld instead — see scrubText.
   "Timestamp",
   "DateTime",
   ["Url", scrubUrl],
+  ["RequestUrl", scrubUrl],
   ["Path", stripQuery],
   "StatusCode",
   "ErrorCode",
@@ -54773,19 +54839,40 @@ var ORIGIN_ERROR = [
   "PullZoneId",
   ["Message", scrubText],
   ["Reason", scrubText],
-  "Count"
+  "Count",
+  "ServerZone",
+  "ServerId",
+  "Method",
+  "RemoteCountryCode",
+  "OriginAttempts",
+  "OriginType",
+  ["OriginEndpoints", ORIGIN_ENDPOINT],
+  ["TriggeredEdgeRules", ORIGIN_TRIGGERED_EDGE_RULE],
+  ["Timings", ORIGIN_TIMINGS]
+  // NOT: RequestHeaders — carries Cookie, Authorization, and custom auth headers.
+  // NOT: RemoteIP — client PII.
 ];
+function scrubOriginLog(value) {
+  if (typeof value !== "string" || value === "") return value;
+  try {
+    const parsed = JSON.parse(value);
+    if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return JSON.stringify(projectValue(parsed, ORIGIN_ERROR));
+    }
+  } catch {
+  }
+  return scrubText(value);
+}
+var ORIGIN_ERROR_LABELS = ["Country", "ServerId", "Method", "ErrorCode", "StatusCode", "ServerZone"];
+var ORIGIN_ERROR_ENTRY = ["logId", "timestamp", ["log", scrubOriginLog], ["labels", ORIGIN_ERROR_LABELS]];
+var ORIGIN_ERRORS_RESPONSE = [["logs", ORIGIN_ERROR_ENTRY], "hasMoreData", "continuationToken", "startToken"];
+var SEARCH_RESULT = ["Type", "Id", "Name"];
 var SEARCH = [
-  ["PullZones", PULL_ZONE],
-  ["pullZones", PULL_ZONE],
-  ["DnsZones", DNS_ZONE],
-  ["dnsZones", DNS_ZONE],
-  ["StorageZones", STORAGE_ZONE],
-  ["storageZones", STORAGE_ZONE],
-  ["VideoLibraries", VIDEO_LIBRARY],
-  ["videoLibraries", VIDEO_LIBRARY],
-  ["EdgeScripts", EDGE_SCRIPT],
-  ["edgeScripts", EDGE_SCRIPT]
+  "Query",
+  "Total",
+  "From",
+  "Size",
+  ["SearchResults", SEARCH_RESULT]
 ];
 TEXT_SCRUBBED.add(ORIGIN_ERROR);
 TEXT_SCRUBBED.add(TRANSCODE_NOTE);
@@ -54839,11 +54926,10 @@ var ROUTES = [
   [/^\/dnszone\/\d+\/records(\/\d+)?$/i, DNS_RECORD],
   [/^\/dnszone(\/\d+)?$/i, DNS_ZONE],
   // Stream. Statistics and heatmap are aggregates; `fetch` and `reencode`
-  // answer with job status, not a video record.
+  // answer with job status (`{ success, message, statusCode }`), not a video record.
   [/^\/library\/\d+\/(videos\/[^/]+\/)?statistics$/i, PASSTHROUGH],
   [/^\/library\/\d+\/videos\/[^/]+\/(heatmap|reencode)$/i, PASSTHROUGH],
-  // fetch creates a video and answers with it.
-  [/^\/library\/\d+\/videos\/fetch$/i, VIDEO],
+  [/^\/library\/\d+\/videos\/fetch$/i, STREAM_STATUS],
   [/^\/library\/\d+\/videos(\/[^/]+)?$/i, VIDEO],
   [/^\/library\/\d+\/collections(\/[^/]+)?$/i, COLLECTION],
   [/^\/videolibrary(\/\d+)?$/i, VIDEO_LIBRARY],
@@ -54864,7 +54950,7 @@ var ROUTES = [
   // Anchored to the one metrics path the shield tool fetches. Unanchored, a
   // `/shield/metrics/` prefix matched anything Bunny puts beneath it.
   [/^\/shield\/metrics\/overview\/[^/]+$/i, PASSTHROUGH],
-  [/^\/shield\/waf\/(custom-rule|rules)(\/[^/]+)?$/i, WAF_RULE],
+  [/^\/shield\/waf\/(custom-rules?|rules)(\/[^/]+)?$/i, WAF_RULE],
   [/^\/shield\/waf\/profiles(\/[^/]+)?$/i, WAF_PROFILE],
   [/^\/shield\/rate-limits?(\/[^/]+)?$/i, RATE_LIMIT_RULE],
   // `get-by-pullzone/<id>` answers with a shield zone like the direct lookup,
@@ -54900,7 +54986,7 @@ var ROUTES = [
   // which looks like nothing else here — hence the anchored numeric-then-date
   // shape rather than a catch-all. Projected, not passed through: a log entry
   // quotes the request that failed, and that request is where a signed URL is.
-  [/^\/\d+\/[0-9-]+$/i, ORIGIN_ERROR]
+  [/^\/\d+\/[0-9-]+$/i, ORIGIN_ERRORS_RESPONSE]
 ];
 var ERROR_FIELDS = ["ErrorKey", "HttpCode", "Field", "field"];
 function projectErrorBody(body, sentPayload) {
@@ -54977,12 +55063,26 @@ function pick2(obj, fields) {
   return hook ? hook(out, obj) : out;
 }
 function projectValue(value, fields) {
+  if (fields === ORIGIN_ERRORS_RESPONSE && Array.isArray(value)) {
+    return value.map((v) => projectValue(v, ORIGIN_ERROR));
+  }
   if (Array.isArray(value)) return value.map((v) => projectValue(v, fields));
   if (value === null) return null;
   if (typeof value !== "object") {
     throw new Error(
       `Response projection expected an object and received ${typeof value}. A shape cannot vet a primitive \u2014 if this route legitimately answers with one, declare it PASSTHROUGH or RAW in lib/project.js.`
     );
+  }
+  if (SHIELD_SHAPES.has(fields) && Object.prototype.hasOwnProperty.call(value, "data") && (Object.prototype.hasOwnProperty.call(value, "error") || Object.prototype.hasOwnProperty.call(value, "page"))) {
+    const out2 = {};
+    out2.data = value.data === null ? null : projectValue(value.data, fields);
+    if (Object.prototype.hasOwnProperty.call(value, "page")) {
+      out2.page = value.page === null ? null : projectValue(value.page, SHIELD_PAGE);
+    }
+    if (Object.prototype.hasOwnProperty.call(value, "error")) {
+      out2.error = value.error === null ? null : projectValue(value.error, SHIELD_ERROR);
+    }
+    return out2;
   }
   const itemKey = ITEM_KEYS.find((k) => Array.isArray(value[k]));
   if (itemKey) {
@@ -55323,7 +55423,7 @@ function registerPullZoneTools(server2, http3, cache2) {
   );
   server2.tool(
     "bunny_update_pull_zone",
-    "Update pull zone settings. Pass a settings object with BunnyCDN API field names (PascalCase). Common fields: OriginUrl, AllowedReferrers, BlockedReferrers, BlockedIps, EnableGeoZoneUS, EnableGeoZoneEU, EnableGeoZoneASIA, CacheControlMaxAgeOverride, EnableQueryStringSort, EnableWebpVary, EnableAvifVary, EnableCacheSlice, EnableOriginShield, OriginShieldZoneCode.",
+    "Update pull zone settings. Pass a settings object with BunnyCDN API field names (PascalCase). Common fields: OriginUrl, AllowedReferrers, BlockedReferrers, BlockedIps, EnableGeoZoneUS, EnableGeoZoneEU, EnableGeoZoneASIA, CacheControlMaxAgeOverride, EnableQueryStringSort, EnableWebPVary, EnableAvifVary, EnableCacheSlice, EnableOriginShield, OriginShieldZoneCode.",
     {
       id: idParam("Pull Zone"),
       settings: external_exports.record(external_exports.any()).describe("Settings object with BunnyCDN API field names (PascalCase). See description for common fields.")
@@ -55821,7 +55921,7 @@ function registerStreamLibraryTools(server2, http3, cache2) {
   );
   server2.tool(
     "bunny_update_video_library",
-    "Update video library settings. Common fields (PascalCase): Name, CustomHTML, PlayerKeyColor, EnableTokenAuthentication, EnableTokenIPVerification, AllowedReferrers, BlockedReferrers, EnableMP4Fallback, KeepOriginalFiles, EnableDRM, Bitrate240p through Bitrate4K, WatermarkPositionLeft, WatermarkPositionTop, WatermarkWidth, WatermarkHeight, EnabledResolutions, EnableTranscribing, EnableTranscribingTitleGeneration, EnableTranscribingDescriptionGeneration, TranscribingCaptionLanguages.",
+    "Update video library settings. Common fields (PascalCase): Name, CustomHTML, PlayerKeyColor, EnableTokenAuthentication, EnableTokenIPVerification, AllowedReferrers, BlockedReferrers, EnableMP4Fallback, KeepOriginalFiles, EnableDRM, Bitrate240p through Bitrate2160p, WatermarkPositionLeft, WatermarkPositionTop, WatermarkWidth, WatermarkHeight, EnabledResolutions, EnableTranscribing, EnableTranscribingTitleGeneration, EnableTranscribingDescriptionGeneration, TranscribingCaptionLanguages.",
     {
       id: idParam("Video Library"),
       settings: external_exports.record(external_exports.any()).describe("Settings object with BunnyCDN API field names (PascalCase).")
@@ -56390,7 +56490,7 @@ function registerShieldTools(server2, http3, cache2) {
         if (cached2) return cached2;
         const [rulesRes, profilesRes] = await Promise.all([
           http3.get(`/shield/waf/rules/${shield_zone_id}`),
-          http3.get(`/shield/waf/profiles/${shield_zone_id}`)
+          http3.get("/shield/waf/profiles")
         ]);
         const result = formatResponse({ rules: rulesRes.data, profiles: profilesRes.data });
         cache2.set(cacheKey, result);
@@ -56406,7 +56506,7 @@ function registerShieldTools(server2, http3, cache2) {
     {
       shield_zone_id: idParam("Shield Zone"),
       action: external_exports.enum(["create", "update", "delete"]).describe("Action: create, update, or delete"),
-      rule_id: external_exports.number().optional().describe("Custom WAF rule ID (required for update/delete)"),
+      rule_id: external_exports.union([external_exports.number(), external_exports.string()]).optional().describe("Custom WAF rule ID (required for update/delete)"),
       rule: external_exports.record(external_exports.any()).optional().describe("Custom WAF rule object (required for create/update)")
     },
     { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true, title: "Manage Custom WAF Rule" },
