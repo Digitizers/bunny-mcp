@@ -54242,8 +54242,9 @@ function storagePath(zone, path) {
   return `/${base}/${names.join("/")}${inner.endsWith("/") ? "/" : ""}`;
 }
 function storageDirPath(zone, path) {
-  const names = (path ?? "").replace(/^\/+|\/+$/g, "");
-  return names ? storagePath(zone, `${names}/`) : `/${encodeSegment(zone, "storage_zone")}/`;
+  const inner = (path ?? "").replace(/^\/+/, "");
+  if (!inner) return `/${encodeSegment(zone, "storage_zone")}/`;
+  return storagePath(zone, inner.endsWith("/") ? inner : `${inner}/`);
 }
 function formatResponse(data) {
   return {

@@ -189,6 +189,7 @@ test("storage paths encode names and keep separators", () => {
   assert.equal(storageDirPath("zone", "/"), "/zone/");
   assert.equal(storageDirPath("zone", "photos"), "/zone/photos/");
   assert.equal(storageDirPath("zone", "/photos/"), "/zone/photos/");
+  assert.throws(() => storageDirPath("zone", "photos//"), /Invalid path/);
 
   for (const path of ["", "/", "a//b", "a/./b", "../b", "a\\b"]) {
     assert.throws(() => storagePath("zone", path), /Invalid path/, path);
