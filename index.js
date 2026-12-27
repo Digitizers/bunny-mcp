@@ -2,9 +2,9 @@
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import axios from "axios";
 import { readFileSync } from "fs";
 import { createCache, loadApiKey } from "./lib/helpers.js";
+import { createBunnyClient } from "./lib/http.js";
 import { NAME, VERSION, DESCRIPTION } from "./lib/meta.js";
 import { guardRegistration, installProjection, readOnlyFromEnv, allowSourceFromEnv } from "./lib/guard.js";
 import { registerAccountTools } from "./lib/tools/account.js";
@@ -43,41 +43,27 @@ if (!BUNNY_API_KEY) {
 
 // ─── HTTP Clients ────────────────────────────────────────────────────────────
 
-const ua = `${NAME}/${VERSION}`;
+const coreHttp = createBunnyClient("https://api.bunny.net", BUNNY_API_KEY);
 
-const coreHttp = axios.create({
-  baseURL: "https://api.bunny.net",
-  timeout: 15_000,
-  maxContentLength: 5 * 1024 * 1024,
-  headers: { "User-Agent": ua, "AccessKey": BUNNY_API_KEY, "Accept": "application/json" },
-});
-
-const originHttp = axios.create({
-  baseURL: "https://cdn-origin-logging.bunny.net",
-  timeout: 15_000,
-  maxContentLength: 5 * 1024 * 1024,
-  headers: { "User-Agent": ua, "AccessKey": BUNNY_API_KEY, "Accept": "application/json" },
-});
+const originHttp = createBunnyClient("https://cdn-origin-logging.bunny.net", BUNNY_API_KEY);
 
 const BUNNY_STREAM_KEY = process.env.BUNNY_STREAM_KEY;
-const streamHttp = BUNNY_STREAM_KEY ? axios.create({
-  baseURL: "https://video.bunnycdn.com",
-  timeout: 15_000,
-  maxContentLength: 5 * 1024 * 1024,
-  headers: { "User-Agent": ua, "AccessKey": BUNNY_STREAM_KEY, "Accept": "application/json" },
-}) : null;
+const streamHttp = BUNNY_STREAM_KEY
+  ? createBunnyClient("https://video.bunnycdn.com", BUNNY_STREAM_KEY)
+  : null;
 
 const BUNNY_STORAGE_KEY = process.env.BUNNY_STORAGE_KEY;
 const storageRegion = process.env.BUNNY_STORAGE_REGION || "";
 const storageBase = storageRegion
   ? `https://${storageRegion}.storage.bunnycdn.com`
   : "https://storage.bunnycdn.com";
-const storageHttp = BUNNY_STORAGE_KEY ? axios.create({
-  baseURL: storageBase,
-  timeout: 30_000,
-  maxContentLength: 10 * 1024 * 1024,
-  headers: { "User-Agent": ua, "AccessKey": BUNNY_STORAGE_KEY, "Accept": "*/*" },
-}) : null;
+const storageHttp = BUNNY_STORAGE_KEY
+  ? createBunnyClient(storageBase, BUNNY_STORAGE_KEY, {
+      accept: "*/*",
+      timeout: 30_000,
+      maxContentLength: 10 * 1024 * 1024,
+    })
+  : null;
 
 // ─── Redaction ───────────────────────────────────────────────────────────────
 //
