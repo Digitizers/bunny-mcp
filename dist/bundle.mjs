@@ -54221,6 +54221,31 @@ function buildQueryString(params) {
   if (entries.length === 0) return "";
   return "?" + entries.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join("&");
 }
+var InvalidPathError = class extends Error {
+};
+function pathId(value, label) {
+  if (typeof value !== "string" || !/^[A-Za-z0-9_-]+$/.test(value)) {
+    throw new InvalidPathError(`Invalid ${label}: expected letters, digits, "-" and "_" only.`);
+  }
+  return value;
+}
+function encodeSegment(segment, label) {
+  if (segment === "" || segment === "." || segment === ".." || /[/\\]/.test(segment)) {
+    throw new InvalidPathError(`Invalid ${label}: empty, "." and ".." names and backslashes are not allowed.`);
+  }
+  return encodeURIComponent(segment);
+}
+function storagePath(zone, path) {
+  const base = encodeSegment(zone, "storage_zone");
+  const inner = path.replace(/^\/+/, "");
+  const names = inner.replace(/\/$/, "").split("/").map((s) => encodeSegment(s, "path"));
+  return `/${base}/${names.join("/")}${inner.endsWith("/") ? "/" : ""}`;
+}
+function storageDirPath(zone, path) {
+  const inner = (path ?? "").replace(/^\/+/, "");
+  if (!inner) return `/${encodeSegment(zone, "storage_zone")}/`;
+  return storagePath(zone, inner.endsWith("/") ? inner : `${inner}/`);
+}
 function formatResponse(data) {
   return {
     content: [{ type: "text", text: JSON.stringify(data, null, 2) }]
@@ -54233,6 +54258,7 @@ function formatError2(msg) {
   };
 }
 function handleToolError(err) {
+  if (err instanceof InvalidPathError) return formatError2(err.message);
   if (err.response) {
     const body = err.response.data;
     const detail = body?.Message ?? body?.ErrorKey ?? "";
@@ -54272,7 +54298,7 @@ function loadApiKey(env, readFile) {
 
 // lib/meta.js
 var NAME = "bunny-mcp";
-var VERSION3 = "1.1.1";
+var VERSION3 = "1.1.2";
 var DESCRIPTION = "MCP server for Bunny.net \u2014 secret-redacting and read-only by default. Hardened fork of anvme/bunnycdn-mcp.";
 
 // lib/project.js
@@ -55411,15 +55437,18 @@ function registerPullZoneTools(server2, http3, cache2) {
             return formatResponse(res.data);
           }
           case "delete": {
-            await http3.delete(`/pullzone/${pull_zone_id}/edgerules/${edge_rule_id}`);
+            const ruleId = pathId(edge_rule_id, "edge_rule_id");
+            await http3.delete(`/pullzone/${pull_zone_id}/edgerules/${ruleId}`);
             return formatResponse({ success: true, message: `Edge rule ${edge_rule_id} deleted` });
           }
           case "enable": {
-            await http3.post(`/pullzone/${pull_zone_id}/edgerules/${edge_rule_id}/setEdgeRuleEnabled`, { Id: pull_zone_id, Value: true });
+            const ruleId = pathId(edge_rule_id, "edge_rule_id");
+            await http3.post(`/pullzone/${pull_zone_id}/edgerules/${ruleId}/setEdgeRuleEnabled`, { Id: pull_zone_id, Value: true });
             return formatResponse({ success: true, message: `Edge rule ${edge_rule_id} enabled` });
           }
           case "disable": {
-            await http3.post(`/pullzone/${pull_zone_id}/edgerules/${edge_rule_id}/setEdgeRuleEnabled`, { Id: pull_zone_id, Value: false });
+            const ruleId = pathId(edge_rule_id, "edge_rule_id");
+            await http3.post(`/pullzone/${pull_zone_id}/edgerules/${ruleId}/setEdgeRuleEnabled`, { Id: pull_zone_id, Value: false });
             return formatResponse({ success: true, message: `Edge rule ${edge_rule_id} disabled` });
           }
         }
@@ -55689,7 +55718,7 @@ function registerStorageFileTools(server2, http3, cache2) {
     { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true, title: "List Storage Files" },
     async ({ storage_zone, path }) => {
       try {
-        const dirPath = path ? `/${storage_zone}/${path}/` : `/${storage_zone}/`;
+        const dirPath = storageDirPath(storage_zone, path);
         const cacheKey = `storage:list:${dirPath}`;
         const cached2 = cache2.get(cacheKey);
         if (cached2) return cached2;
@@ -55713,7 +55742,7 @@ function registerStorageFileTools(server2, http3, cache2) {
     async ({ storage_zone, path }) => {
       try {
         const filePath = `/${storage_zone}/${path}`;
-        const res = await http3.get(filePath, { responseType: "arraybuffer" });
+        const res = await http3.get(storagePath(storage_zone, path), { responseType: "arraybuffer" });
         const contentType = res.headers["content-type"] || "";
         const isText = contentType.includes("text") || contentType.includes("json") || contentType.includes("xml") || contentType.includes("javascript") || contentType.includes("css");
         if (isText) {
@@ -55743,7 +55772,7 @@ function registerStorageFileTools(server2, http3, cache2) {
     async ({ storage_zone, path }) => {
       try {
         const filePath = `/${storage_zone}/${path}`;
-        await http3.delete(filePath);
+        await http3.delete(storagePath(storage_zone, path));
         return formatResponse({ success: true, message: `Deleted ${filePath}` });
       } catch (err) {
         return handleToolError(err);
@@ -55877,10 +55906,11 @@ function registerStreamVideoTools(server2, http3, cache2) {
     { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true, title: "Get Video" },
     async ({ library_id, video_id }) => {
       try {
+        const videoId = pathId(video_id, "video_id");
         const cacheKey = `video:${library_id}:${video_id}`;
         const cached2 = cache2.get(cacheKey);
         if (cached2) return cached2;
-        const res = await http3.get(`/library/${library_id}/videos/${video_id}`);
+        const res = await http3.get(`/library/${library_id}/videos/${videoId}`);
         const result = formatResponse(res.data);
         cache2.set(cacheKey, result);
         return result;
@@ -55932,12 +55962,13 @@ function registerStreamVideoTools(server2, http3, cache2) {
     { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true, title: "Update Video" },
     async ({ library_id, video_id, title, collection_id, chapters, moments }) => {
       try {
+        const videoId = pathId(video_id, "video_id");
         const body = {};
         if (title !== void 0) body.title = title;
         if (collection_id !== void 0) body.collectionId = collection_id;
         if (chapters !== void 0) body.chapters = chapters;
         if (moments !== void 0) body.moments = moments;
-        const res = await http3.post(`/library/${library_id}/videos/${video_id}`, body);
+        const res = await http3.post(`/library/${library_id}/videos/${videoId}`, body);
         return formatResponse(res.data);
       } catch (err) {
         return handleToolError(err);
@@ -55954,7 +55985,8 @@ function registerStreamVideoTools(server2, http3, cache2) {
     { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true, title: "Delete Video" },
     async ({ library_id, video_id }) => {
       try {
-        await http3.delete(`/library/${library_id}/videos/${video_id}`);
+        const videoId = pathId(video_id, "video_id");
+        await http3.delete(`/library/${library_id}/videos/${videoId}`);
         return formatResponse({ success: true, message: `Video ${video_id} deleted` });
       } catch (err) {
         return handleToolError(err);
@@ -55977,7 +56009,8 @@ function registerStreamVideoTools(server2, http3, cache2) {
         const qs = buildQueryString({ dateFrom: date_from, dateTo: date_to, hourly });
         let url3;
         if (video_id) {
-          url3 = `/library/${library_id}/videos/${video_id}/statistics${qs}`;
+          const videoId = pathId(video_id, "video_id");
+          url3 = `/library/${library_id}/videos/${videoId}/statistics${qs}`;
         } else {
           url3 = `/library/${library_id}/statistics${qs}`;
         }
@@ -56003,10 +56036,11 @@ function registerStreamVideoTools(server2, http3, cache2) {
     { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true, title: "Get Video Heatmap" },
     async ({ library_id, video_id }) => {
       try {
+        const videoId = pathId(video_id, "video_id");
         const cacheKey = `heatmap:${library_id}:${video_id}`;
         const cached2 = cache2.get(cacheKey);
         if (cached2) return cached2;
-        const res = await http3.get(`/library/${library_id}/videos/${video_id}/heatmap`);
+        const res = await http3.get(`/library/${library_id}/videos/${videoId}/heatmap`);
         const result = formatResponse(res.data);
         cache2.set(cacheKey, result);
         return result;
@@ -56025,7 +56059,8 @@ function registerStreamVideoTools(server2, http3, cache2) {
     { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true, title: "Re-encode Video" },
     async ({ library_id, video_id }) => {
       try {
-        const res = await http3.post(`/library/${library_id}/videos/${video_id}/reencode`);
+        const videoId = pathId(video_id, "video_id");
+        const res = await http3.post(`/library/${library_id}/videos/${videoId}/reencode`);
         return formatResponse(res.data);
       } catch (err) {
         return handleToolError(err);
@@ -56072,10 +56107,11 @@ function registerStreamCollectionTools(server2, http3, cache2) {
     { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true, title: "Get Collection" },
     async ({ library_id, collection_id }) => {
       try {
+        const collectionId = pathId(collection_id, "collection_id");
         const cacheKey = `collection:${library_id}:${collection_id}`;
         const cached2 = cache2.get(cacheKey);
         if (cached2) return cached2;
-        const res = await http3.get(`/library/${library_id}/collections/${collection_id}`);
+        const res = await http3.get(`/library/${library_id}/collections/${collectionId}`);
         const result = formatResponse(res.data);
         cache2.set(cacheKey, result);
         return result;
@@ -56102,11 +56138,13 @@ function registerStreamCollectionTools(server2, http3, cache2) {
             return formatResponse(res.data);
           }
           case "update": {
-            const res = await http3.post(`/library/${library_id}/collections/${collection_id}`, { name });
+            const collectionId = pathId(collection_id, "collection_id");
+            const res = await http3.post(`/library/${library_id}/collections/${collectionId}`, { name });
             return formatResponse(res.data);
           }
           case "delete": {
-            await http3.delete(`/library/${library_id}/collections/${collection_id}`);
+            const collectionId = pathId(collection_id, "collection_id");
+            await http3.delete(`/library/${library_id}/collections/${collectionId}`);
             return formatResponse({ success: true, message: `Collection ${collection_id} deleted` });
           }
         }
@@ -56244,7 +56282,8 @@ function registerEdgeScriptingTools(server2, http3, cache2) {
     { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true, title: "Publish Edge Script" },
     async ({ id, uuid: uuid3, note }) => {
       try {
-        const url3 = uuid3 ? `/compute/script/${id}/publish/${uuid3}` : `/compute/script/${id}/publish`;
+        const releaseId = uuid3 ? pathId(uuid3, "uuid") : void 0;
+        const url3 = releaseId ? `/compute/script/${id}/publish/${releaseId}` : `/compute/script/${id}/publish`;
         const body = note ? { Note: note } : {};
         const res = await http3.post(url3, body);
         return formatResponse(res.data);
@@ -56588,10 +56627,11 @@ function registerMagicContainerTools(server2, http3, cache2) {
     { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true, title: "Get MC Application" },
     async ({ id }) => {
       try {
+        const appId = pathId(id, "id");
         const cacheKey = `mc:app:${id}`;
         const cached2 = cache2.get(cacheKey);
         if (cached2) return cached2;
-        const res = await http3.get(`/mc/apps/${id}`);
+        const res = await http3.get(`/mc/apps/${appId}`);
         const result = formatResponse(res.data);
         cache2.set(cacheKey, result);
         return result;
@@ -56609,10 +56649,11 @@ function registerMagicContainerTools(server2, http3, cache2) {
     { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true, title: "Get MC App Overview" },
     async ({ id }) => {
       try {
+        const appId = pathId(id, "id");
         const cacheKey = `mc:app:${id}:overview`;
         const cached2 = cache2.get(cacheKey);
         if (cached2) return cached2;
-        const res = await http3.get(`/mc/apps/${id}/overview`);
+        const res = await http3.get(`/mc/apps/${appId}/overview`);
         const result = formatResponse(res.data);
         cache2.set(cacheKey, result);
         return result;
@@ -56638,11 +56679,13 @@ function registerMagicContainerTools(server2, http3, cache2) {
             return formatResponse(res.data);
           }
           case "update": {
-            const res = await http3.put(`/mc/apps/${id}`, config2);
+            const appId = pathId(id, "id");
+            const res = await http3.put(`/mc/apps/${appId}`, config2);
             return formatResponse(res.data);
           }
           case "delete": {
-            await http3.delete(`/mc/apps/${id}`);
+            const appId = pathId(id, "id");
+            await http3.delete(`/mc/apps/${appId}`);
             return formatResponse({ success: true, message: `Application ${id} deleted` });
           }
         }
@@ -56661,7 +56704,8 @@ function registerMagicContainerTools(server2, http3, cache2) {
     { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true, title: "MC App Lifecycle" },
     async ({ id, action }) => {
       try {
-        const res = await http3.post(`/mc/apps/${id}/${action}`);
+        const appId = pathId(id, "id");
+        const res = await http3.post(`/mc/apps/${appId}/${action}`);
         return formatResponse({ success: true, action, message: `Application ${id} ${action} initiated`, data: res.data });
       } catch (err) {
         return handleToolError(err);
@@ -56717,11 +56761,12 @@ function registerMagicContainerTools(server2, http3, cache2) {
     { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true, title: "Get MC App Statistics" },
     async ({ id, date_from, date_to }) => {
       try {
+        const appId = pathId(id, "id");
         const qs = buildQueryString({ dateFrom: date_from, dateTo: date_to });
         const cacheKey = `mc:app:${id}:stats${qs}`;
         const cached2 = cache2.get(cacheKey);
         if (cached2) return cached2;
-        const res = await http3.get(`/mc/apps/${id}/statistics${qs}`);
+        const res = await http3.get(`/mc/apps/${appId}/statistics${qs}`);
         const result = formatResponse(res.data);
         cache2.set(cacheKey, result);
         return result;
@@ -56744,10 +56789,11 @@ function registerOriginErrorTools(server2, http3, cache2) {
     { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true, title: "Get Origin Errors" },
     async ({ pull_zone_id, date: date5 }) => {
       try {
+        const day = pathId(date5, "date");
         const cacheKey = `originerrors:${pull_zone_id}:${date5}`;
         const cached2 = cache2.get(cacheKey);
         if (cached2) return cached2;
-        const res = await http3.get(`/${pull_zone_id}/${date5}`);
+        const res = await http3.get(`/${pull_zone_id}/${day}`);
         const result = formatResponse(res.data);
         cache2.set(cacheKey, result);
         return result;
