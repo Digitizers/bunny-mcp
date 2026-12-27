@@ -607,22 +607,25 @@ test("a pull zone returns the caching and shielding configuration it advertises"
   assert.equal("CertificateKey" in out.data.Hostnames[0], false, "and the private key still never appears");
 });
 
-test("global search returns matches without their secrets", () => {
-  // Not a reported finding — found sweeping every PASSTHROUGH route for "does
-  // this answer with a RESOURCE?". bunny_global_search is a READ tool available
-  // in the default mode, and it answers with every shape whose secrets the rest
-  // of this file exists to remove.
-  const out = projectResponse("/search?search=x", {
-    PullZones: [{ Id: 1, Name: "z", ZoneSecurityKey: "secret" }],
-    StorageZones: [{ Id: 2, Name: "s", Password: "pw", ReadOnlyPassword: "ro" }],
-    VideoLibraries: [{ Id: 3, Name: "v", ApiKey: "k" }],
+test("global search returns matches without unvetted fields", () => {
+  // GET /search returns { Query, Total, From, Size, SearchResults: [{ Type, Id, Name }] }.
+  const out = projectResponse("/search?search=me2ski", {
+    Query: "me2ski",
+    Total: 2,
+    From: 0,
+    Size: 20,
+    SearchResults: [
+      { Type: "cdn", Id: 7154377, Name: "me2ski", ZoneSecurityKey: "secret" },
+      { Type: "dns", Id: 99, Name: "me2ski.at" },
+    ],
     SomethingBunnyAddsLater: [{ Secret: "x" }],
   });
   const json = JSON.stringify(out.data);
-  for (const secret of ["secret", "\"pw\"", "\"ro\"", "\"k\""]) {
-    assert.ok(!json.includes(secret), `search leaked ${secret}`);
-  }
-  assert.equal(out.data.PullZones[0].Name, "z", "and the search still answers");
+  assert.ok(!json.includes("secret"), "search leaked unvetted item field");
+  assert.equal(out.data.Query, "me2ski");
+  assert.equal(out.data.Total, 2);
+  assert.equal(out.data.SearchResults[0].Name, "me2ski", "and the search still answers");
+  assert.equal("ZoneSecurityKey" in out.data.SearchResults[0], false);
   assert.equal("SomethingBunnyAddsLater" in out.data, false, "an unvetted container drops");
 });
 
@@ -663,13 +666,16 @@ test("every PASSTHROUGH route is a status or a statistic, never a resource", () 
 });
 
 
-test("a pull zone's structured cache-error settings come back", () => {
-  const out = projectResponse("/pullzone/1", {
-    Id: 1,
-    CacheErrorResponses: [{ StatusCode: 502, CacheAge: 30, Enabled: true, Unvetted: "x" }],
+test("a pull zone's boolean CacheErrorResponses survives without throwing", () => {
+  const out = projectResponse("/pullzone/7154377", {
+    Id: 7154377,
+    Name: "me2ski",
+    CacheErrorResponses: false,
+    ZoneSecurityKey: "secret",
   });
-  assert.equal(out.data.CacheErrorResponses[0].CacheAge, 30);
-  assert.equal("Unvetted" in out.data.CacheErrorResponses[0], false);
+  assert.equal(out.ok, true);
+  assert.equal(out.data.CacheErrorResponses, false);
+  assert.equal("ZoneSecurityKey" in out.data, false);
 });
 
 
@@ -864,4 +870,105 @@ test("a WAF profile's nested rules take the rule shape", () => {
   }]);
   assert.equal(out.data[0].rules[0].name, "sqli");
   assert.equal("actionParameters" in out.data[0].rules[0], false, "the rule shape's exclusions apply inside a profile too");
+});
+
+test("live Shield envelopes, 2D profiles, WAF rule groups, and 202 errors project cleanly", () => {
+  const zones = projectResponse("/shield/shield-zones", {
+    data: [{
+      shieldZoneId: 231981,
+      pullZoneId: 7154377,
+      wafEnabled: true,
+      wafEngineConfig: [{ name: "paranoia", valueEncoded: "MQ==" }],
+      wafRequestIgnoredHeaders: ["X-Secret-Auth"],
+      planType: 0,
+    }],
+    page: { totalCount: 1, totalPages: 1, currentPage: 1, nextPage: null, pageSize: 50 },
+  });
+  assert.equal(zones.ok, true);
+  assert.equal(zones.data.data[0].shieldZoneId, 231981);
+  assert.equal(zones.data.data[0].wafEngineConfig[0].name, "paranoia");
+  assert.equal("wafRequestIgnoredHeaders" in zones.data.data[0], false);
+  assert.equal(zones.data.page.totalCount, 1);
+
+  const byPz = projectResponse("/shield/shield-zone/get-by-pullzone/7154377", {
+    data: { shieldZoneId: 231981, pullZoneId: 7154377, wafEnabled: true },
+    error: null,
+  });
+  assert.equal(byPz.data.data.shieldZoneId, 231981);
+  assert.equal(byPz.data.error, null);
+
+  const rules = projectResponse("/shield/waf/rules/231981", [{
+    name: "OWASP",
+    ruleset: "owasp",
+    ruleGroups: [{
+      id: 1, name: "SQLi", code: "942", fileName: "942.conf", mainGroup: "sqli",
+      ruleset: "owasp", description: "SQL Injection",
+      rules: [{ ruleId: "942100", description: "SQLi attack" }],
+    }],
+  }]);
+  assert.equal(rules.data[0].ruleGroups[0].rules[0].ruleId, "942100");
+
+  const profiles = projectResponse("/shield/waf/profiles", {
+    data: [[{
+      id: 1, name: "Default", isPremium: false, profileCategory: "General",
+      imageUrl: "https://cdn.example/img.png?token=secret",
+      description: "operator-text", features: ["owasp"],
+    }]],
+    error: null,
+  });
+  const prof = profiles.data.data[0][0];
+  assert.equal(prof.name, "Default");
+  assert.equal(prof.imageUrl, "https://cdn.example/img.png");
+  assert.equal("description" in prof, false);
+
+  const bot202 = projectResponse("/shield/shield-zone/231981/bot-detection", {
+    data: null,
+    error: { statusCode: 202, success: false, message: "Upgrade plan", errorKey: "invalid_plan_type.bot_detection" },
+  });
+  assert.equal(bot202.data.data, null);
+  assert.equal(bot202.data.error.errorKey, "invalid_plan_type.bot_detection");
+
+  const rateLimits = projectResponse("/shield/rate-limits/231981", { data: [], page: null, error: null });
+  assert.deepEqual(rateLimits.data, { data: [], page: null, error: null });
+});
+
+test("live origin error logs envelope scrubs nested RequestUrl/Message and strips RequestHeaders/RemoteIP", () => {
+  const out = projectResponse("/7154377/12-09-2026", {
+    logs: [{
+      logId: "log-1",
+      timestamp: 1728952065848,
+      log: JSON.stringify({
+        RequestUrl: "https://u:p@origin.example/hook?token=secret",
+        PullZoneId: 7154377,
+        Message: "failed fetching https://u:p@origin.example/hook?token=secret",
+        ErrorCode: "http_timeout",
+        StatusCode: 502,
+        RemoteIP: "203.0.113.5",
+        RequestHeaders: [{ Header: "Authorization", Value: "Bearer sk_live_secret" }],
+        OriginEndpoints: [{ Host: "origin.example", Port: 443 }],
+        Timings: { FirstByte: 15 },
+      }),
+      labels: { Country: "DE", ServerId: "s1", Method: "GET", ErrorCode: "http_timeout", StatusCode: "502", ServerZone: "DE" },
+    }],
+    hasMoreData: true,
+    continuationToken: "c1",
+    startToken: "s1",
+  });
+  assert.equal(out.ok, true);
+  assert.equal(out.data.hasMoreData, true);
+  assert.equal(out.data.logs[0].labels.ErrorCode, "http_timeout");
+  const inner = JSON.parse(out.data.logs[0].log);
+  assert.equal(inner.RequestUrl, "https://origin.example/hook");
+  assert.equal(inner.Message, "failed fetching (withheld: URL)");
+  assert.equal("RequestHeaders" in inner, false);
+  assert.equal("RemoteIP" in inner, false);
+  assert.equal(inner.OriginEndpoints[0].Host, "origin.example");
+});
+
+test("stream fetch and update status responses project without throwing", () => {
+  const fetchRes = projectResponse("/library/7/videos/fetch", { success: true, message: "OK", statusCode: 200 });
+  assert.equal(fetchRes.data.success, true);
+
+  const updRes = projectResponse("/library/7/videos/v-1", { success: true, message: "OK", statusCode: 200 });
+  assert.equal(updRes.data.statusCode, 200);
 });
