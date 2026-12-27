@@ -48556,6 +48556,121 @@ var StdioServerTransport = class {
   }
 };
 
+// index.js
+import { readFileSync } from "fs";
+
+// lib/helpers.js
+var DEFAULT_TTL = 3 * 60 * 1e3;
+var MAX_ENTRIES = 300;
+function createCache(opts = {}) {
+  const ttl = opts.ttl ?? DEFAULT_TTL;
+  const max = opts.max ?? MAX_ENTRIES;
+  const store = /* @__PURE__ */ new Map();
+  return {
+    get(key) {
+      const entry = store.get(key);
+      if (!entry) return void 0;
+      if (Date.now() - entry.ts > ttl) {
+        store.delete(key);
+        return void 0;
+      }
+      return entry.data;
+    },
+    set(key, data) {
+      if (store.size >= max) {
+        const oldest = store.keys().next().value;
+        store.delete(oldest);
+      }
+      store.set(key, { data, ts: Date.now() });
+    },
+    get size() {
+      return store.size;
+    },
+    clear() {
+      store.clear();
+    }
+  };
+}
+function buildQueryString(params) {
+  const entries = Object.entries(params).filter(([, v]) => v !== void 0 && v !== null);
+  if (entries.length === 0) return "";
+  return "?" + entries.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join("&");
+}
+var InvalidPathError = class extends Error {
+};
+function pathId(value, label) {
+  if (typeof value !== "string" || !/^[A-Za-z0-9_-]+$/.test(value)) {
+    throw new InvalidPathError(`Invalid ${label}: expected letters, digits, "-" and "_" only.`);
+  }
+  return value;
+}
+function encodeSegment(segment, label) {
+  if (segment === "" || segment === "." || segment === ".." || /[/\\]/.test(segment)) {
+    throw new InvalidPathError(`Invalid ${label}: empty, "." and ".." names and backslashes are not allowed.`);
+  }
+  return encodeURIComponent(segment);
+}
+function storagePath(zone, path) {
+  const base = encodeSegment(zone, "storage_zone");
+  const inner = path.replace(/^\/+/, "");
+  const names = inner.replace(/\/$/, "").split("/").map((s) => encodeSegment(s, "path"));
+  return `/${base}/${names.join("/")}${inner.endsWith("/") ? "/" : ""}`;
+}
+function storageDirPath(zone, path) {
+  const inner = (path ?? "").replace(/^\/+/, "");
+  if (!inner) return `/${encodeSegment(zone, "storage_zone")}/`;
+  return storagePath(zone, inner.endsWith("/") ? inner : `${inner}/`);
+}
+function formatResponse(data) {
+  return {
+    content: [{ type: "text", text: JSON.stringify(data, null, 2) }]
+  };
+}
+function formatError2(msg) {
+  return {
+    content: [{ type: "text", text: msg }],
+    isError: true
+  };
+}
+function handleToolError(err) {
+  if (err instanceof InvalidPathError) return formatError2(err.message);
+  if (err.response) {
+    const body = err.response.data;
+    const detail = body?.Message ?? body?.ErrorKey ?? "";
+    return formatError2(`BunnyCDN API error: ${err.response.status}${detail ? ` \u2014 ${detail}` : ""}`);
+  }
+  return formatError2(`Network error: ${err.message}`);
+}
+function pageParam() {
+  return external_exports.number().min(1).optional().describe("Page number. Default: 1");
+}
+function perPageParam() {
+  return external_exports.number().min(1).max(1e3).optional().describe("Items per page. Default: 1000");
+}
+function dateFromParam() {
+  return external_exports.string().optional().describe("Start date (YYYY-MM-DD or ISO 8601)");
+}
+function dateToParam() {
+  return external_exports.string().optional().describe("End date (YYYY-MM-DD or ISO 8601)");
+}
+function idParam(label) {
+  return external_exports.number().int().positive().describe(`${label} ID`);
+}
+function loadApiKey(env, readFile) {
+  if (env.BUNNY_API_KEY) return env.BUNNY_API_KEY;
+  if (env.BUNNY_API_KEY_FILE) {
+    let raw;
+    try {
+      raw = readFile(env.BUNNY_API_KEY_FILE, "utf-8");
+    } catch {
+      return null;
+    }
+    const key = raw.trim();
+    return key === "" ? null : key;
+  }
+  return null;
+}
+
 // node_modules/axios/lib/helpers/bind.js
 function bind(fn, thisArg) {
   return function wrap() {
@@ -54911,125 +55026,23 @@ var {
   create
 } = axios_default;
 
-// index.js
-import { readFileSync } from "fs";
-
-// lib/helpers.js
-var DEFAULT_TTL = 3 * 60 * 1e3;
-var MAX_ENTRIES = 300;
-function createCache(opts = {}) {
-  const ttl = opts.ttl ?? DEFAULT_TTL;
-  const max = opts.max ?? MAX_ENTRIES;
-  const store = /* @__PURE__ */ new Map();
-  return {
-    get(key) {
-      const entry = store.get(key);
-      if (!entry) return void 0;
-      if (Date.now() - entry.ts > ttl) {
-        store.delete(key);
-        return void 0;
-      }
-      return entry.data;
-    },
-    set(key, data) {
-      if (store.size >= max) {
-        const oldest = store.keys().next().value;
-        store.delete(oldest);
-      }
-      store.set(key, { data, ts: Date.now() });
-    },
-    get size() {
-      return store.size;
-    },
-    clear() {
-      store.clear();
-    }
-  };
-}
-function buildQueryString(params) {
-  const entries = Object.entries(params).filter(([, v]) => v !== void 0 && v !== null);
-  if (entries.length === 0) return "";
-  return "?" + entries.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join("&");
-}
-var InvalidPathError = class extends Error {
-};
-function pathId(value, label) {
-  if (typeof value !== "string" || !/^[A-Za-z0-9_-]+$/.test(value)) {
-    throw new InvalidPathError(`Invalid ${label}: expected letters, digits, "-" and "_" only.`);
-  }
-  return value;
-}
-function encodeSegment(segment, label) {
-  if (segment === "" || segment === "." || segment === ".." || /[/\\]/.test(segment)) {
-    throw new InvalidPathError(`Invalid ${label}: empty, "." and ".." names and backslashes are not allowed.`);
-  }
-  return encodeURIComponent(segment);
-}
-function storagePath(zone, path) {
-  const base = encodeSegment(zone, "storage_zone");
-  const inner = path.replace(/^\/+/, "");
-  const names = inner.replace(/\/$/, "").split("/").map((s) => encodeSegment(s, "path"));
-  return `/${base}/${names.join("/")}${inner.endsWith("/") ? "/" : ""}`;
-}
-function storageDirPath(zone, path) {
-  const inner = (path ?? "").replace(/^\/+/, "");
-  if (!inner) return `/${encodeSegment(zone, "storage_zone")}/`;
-  return storagePath(zone, inner.endsWith("/") ? inner : `${inner}/`);
-}
-function formatResponse(data) {
-  return {
-    content: [{ type: "text", text: JSON.stringify(data, null, 2) }]
-  };
-}
-function formatError2(msg) {
-  return {
-    content: [{ type: "text", text: msg }],
-    isError: true
-  };
-}
-function handleToolError(err) {
-  if (err instanceof InvalidPathError) return formatError2(err.message);
-  if (err.response) {
-    const body = err.response.data;
-    const detail = body?.Message ?? body?.ErrorKey ?? "";
-    return formatError2(`BunnyCDN API error: ${err.response.status}${detail ? ` \u2014 ${detail}` : ""}`);
-  }
-  return formatError2(`Network error: ${err.message}`);
-}
-function pageParam() {
-  return external_exports.number().min(1).optional().describe("Page number. Default: 1");
-}
-function perPageParam() {
-  return external_exports.number().min(1).max(1e3).optional().describe("Items per page. Default: 1000");
-}
-function dateFromParam() {
-  return external_exports.string().optional().describe("Start date (YYYY-MM-DD or ISO 8601)");
-}
-function dateToParam() {
-  return external_exports.string().optional().describe("End date (YYYY-MM-DD or ISO 8601)");
-}
-function idParam(label) {
-  return external_exports.number().int().positive().describe(`${label} ID`);
-}
-function loadApiKey(env, readFile) {
-  if (env.BUNNY_API_KEY) return env.BUNNY_API_KEY;
-  if (env.BUNNY_API_KEY_FILE) {
-    let raw;
-    try {
-      raw = readFile(env.BUNNY_API_KEY_FILE, "utf-8");
-    } catch {
-      return null;
-    }
-    const key = raw.trim();
-    return key === "" ? null : key;
-  }
-  return null;
-}
-
 // lib/meta.js
 var NAME = "bunny-mcp";
-var VERSION3 = "1.1.3";
+var VERSION3 = "1.1.4";
 var DESCRIPTION = "MCP server for Bunny.net \u2014 secret-redacting and read-only by default. Hardened fork of anvme/bunnycdn-mcp.";
+
+// lib/http.js
+function createBunnyClient(baseURL, accessKey, options = {}) {
+  const { accept = "application/json", ...config2 } = options;
+  return axios_default.create({
+    baseURL,
+    timeout: 15e3,
+    maxContentLength: 5 * 1024 * 1024,
+    ...config2,
+    headers: { "User-Agent": `${NAME}/${VERSION3}`, "AccessKey": accessKey, "Accept": accept },
+    sensitiveHeaders: ["AccessKey"]
+  });
+}
 
 // lib/project.js
 var PASSTHROUGH = /* @__PURE__ */ Symbol("passthrough");
@@ -57552,34 +57565,17 @@ if (!BUNNY_API_KEY) {
   );
   process.exit(1);
 }
-var ua = `${NAME}/${VERSION3}`;
-var coreHttp = axios_default.create({
-  baseURL: "https://api.bunny.net",
-  timeout: 15e3,
-  maxContentLength: 5 * 1024 * 1024,
-  headers: { "User-Agent": ua, "AccessKey": BUNNY_API_KEY, "Accept": "application/json" }
-});
-var originHttp = axios_default.create({
-  baseURL: "https://cdn-origin-logging.bunny.net",
-  timeout: 15e3,
-  maxContentLength: 5 * 1024 * 1024,
-  headers: { "User-Agent": ua, "AccessKey": BUNNY_API_KEY, "Accept": "application/json" }
-});
+var coreHttp = createBunnyClient("https://api.bunny.net", BUNNY_API_KEY);
+var originHttp = createBunnyClient("https://cdn-origin-logging.bunny.net", BUNNY_API_KEY);
 var BUNNY_STREAM_KEY = process.env.BUNNY_STREAM_KEY;
-var streamHttp = BUNNY_STREAM_KEY ? axios_default.create({
-  baseURL: "https://video.bunnycdn.com",
-  timeout: 15e3,
-  maxContentLength: 5 * 1024 * 1024,
-  headers: { "User-Agent": ua, "AccessKey": BUNNY_STREAM_KEY, "Accept": "application/json" }
-}) : null;
+var streamHttp = BUNNY_STREAM_KEY ? createBunnyClient("https://video.bunnycdn.com", BUNNY_STREAM_KEY) : null;
 var BUNNY_STORAGE_KEY = process.env.BUNNY_STORAGE_KEY;
 var storageRegion = process.env.BUNNY_STORAGE_REGION || "";
 var storageBase = storageRegion ? `https://${storageRegion}.storage.bunnycdn.com` : "https://storage.bunnycdn.com";
-var storageHttp = BUNNY_STORAGE_KEY ? axios_default.create({
-  baseURL: storageBase,
+var storageHttp = BUNNY_STORAGE_KEY ? createBunnyClient(storageBase, BUNNY_STORAGE_KEY, {
+  accept: "*/*",
   timeout: 3e4,
-  maxContentLength: 10 * 1024 * 1024,
-  headers: { "User-Agent": ua, "AccessKey": BUNNY_STORAGE_KEY, "Accept": "*/*" }
+  maxContentLength: 10 * 1024 * 1024
 }) : null;
 var allowSource = allowSourceFromEnv();
 installProjection(coreHttp, "api", allowSource);
